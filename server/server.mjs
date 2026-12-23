@@ -343,6 +343,7 @@ const server = http.createServer(async (req, res) => {
       const email = (body.email || '').trim();
       const socialUrl = (body.socialUrl || '').trim();
       const phone = (body.phone || '').trim();
+      const partnerCode = (body.partnerCode || '').trim().toUpperCase();
       if (!name || !email || !socialUrl || !phone) {
         return sendJson(res, 400, { error: 'Name, email, social media URL, and mobile number are required.' });
       }
@@ -358,6 +359,8 @@ const server = http.createServer(async (req, res) => {
           email,
           socialUrl,
           phone,
+          partnerCode,
+          assignedPartnerCode: '',
           status: 'PENDING_REVIEW',
           slot: '',
           cloudflareUrl: '',
@@ -374,25 +377,42 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/api/collab/publish' && req.method === 'POST') {
       const body = await readBody(req);
-      const slot = String(body.slot || '').trim();
+      const slot = String(body.slot || '').replace(/^\/+|\/+$/g, '').trim();
       const cloudflareUrl = String(body.cloudflareUrl || '').trim();
       const parentSlot = String(body.parentSlot || '').trim();
       const collabId = String(body.collabId || '').trim();
       const nexusToken = String(body.nexusToken || process.env.NEXUS_PAGES_TOKEN || '').trim();
-      if (!slot || !/^[a-zA-Z0-9_-]+$/.test(slot) || !/^https?:\/\//i.test(cloudflareUrl)) {
-        return sendJson(res, 400, { error: 'Valid slot ID and Cloudflare URL are required.' });
+      if (!slot || !/^[a-zA-Z0-9_-]+(\/[a-zA-Z0-9_-]+)*$/.test(slot) || !/^https?:\/\//i.test(cloudflareUrl)) {
+        return sendJson(res, 400, { error: 'Valid nested Slot Path (e.g. 1 or 1/1) and Cloudflare URL are required.' });
       }
       if (!nexusToken) {
         return sendJson(res, 400, { error: 'NexusPrime1112 GitHub token is required to publish to cludlnkfrsre.' });
       }
-      const r1 = await githubPutRaw('NexusPrime1112/cludlnkfrsre', `${slot}/${slot}`, `${cloudflareUrl}\n`, `feat(partner): publish slot ${slot}`, nexusToken);
+      const assignedPartnerCode = `PRT-${slot.replace(/\//g, '-').toUpperCase()}`;
+      const indexHtml = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="sentinel-partner-url" content="${cloudflareUrl}" />
+    <meta name="sentinel-partner-code" content="${assignedPartnerCode}" />
+    <title>Sentinel Partner ${slot}</title>
+    <style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;overflow:hidden;}</style>
+  </head>
+  <body>
+    <iframe src="${cloudflareUrl}" allow="autoplay; fullscreen; clipboard-read; clipboard-write"></iframe>
+  </body>
+</html>
+`;
+      const r1 = await githubPutRaw('NexusPrime1112/cludlnkfrsre', `${slot}/index.html`, indexHtml, `feat(partner): publish ${slot}/index.html`, nexusToken);
       if (!r1.ok) {
-        return sendJson(res, 502, { error: `Failed to write ${slot}/${slot} to NexusPrime1112/cludlnkfrsre (HTTP ${r1.status})` });
+        return sendJson(res, 502, { error: `Failed to write ${slot}/index.html to NexusPrime1112/cludlnkfrsre (HTTP ${r1.status})` });
       }
+      await githubPutRaw('NexusPrime1112/cludlnkfrsre', `${slot}/url.txt`, `${cloudflareUrl}\n`, `feat(partner): publish ${slot}/url.txt`, nexusToken);
       await githubPutRaw(
         'NexusPrime1112/cludlnkfrsre',
         `${slot}/meta.json`,
-        JSON.stringify({ slot, parentSlot, collabId, updatedAt: new Date().toISOString() }, null, 2) + '\n',
+        JSON.stringify({ slot, parentSlot, assignedPartnerCode, collabId, cloudflareUrl, updatedAt: new Date().toISOString() }, null, 2) + '\n',
         `feat(partner): metadata for slot ${slot}`,
         nexusToken,
       );
@@ -403,12 +423,12 @@ const server = http.createServer(async (req, res) => {
           if (cf?.data?.collabs) db.collabs = cf.data.collabs;
         }
         db.collabs = (db.collabs || []).map((c) =>
-          c.id === collabId ? { ...c, status: 'PUBLISHED', slot, cloudflareUrl, parentSlot } : c,
+          c.id === collabId ? { ...c, status: 'PUBLISHED', slot, cloudflareUrl, parentSlot, assignedPartnerCode } : c,
         );
         writeLocalDb(db);
         if (TOKEN) await githubPutFile('data/collabs.json', { collabs: db.collabs, updatedAt: new Date().toISOString() }, `feat(collab): published ${collabId} -> slot ${slot}`);
       });
-      return sendJson(res, 200, { ok: true, publicUrl: `https://sentiniel.online/${slot}` });
+      return sendJson(res, 200, { ok: true, assignedPartnerCode, publicUrl: `https://sentiniel.online/${slot}` });
     }
 
     return sendJson(res, 404, { error: 'Not found' });
