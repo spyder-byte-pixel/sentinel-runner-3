@@ -55,12 +55,21 @@ jobs:
           echo "LIVE_TUNNEL_URL=$TUNNEL_URL"
           git clone https://x-access-token:$NEXUS_PAGES_TOKEN@github.com/NexusPrime1112/sentinel.git nexus-frontend
           cd nexus-frontend
-          node -e "const fs=require('fs');fs.writeFileSync('public/api-endpoint.json', JSON.stringify({apiUrl:'$TUNNEL_URL', runner:'spyder-byte-pixel/sentinel-runner-3', updatedAt:new Date().toISOString()}, null, 2)+'\n');"
+          RUNNER_KEY="runner-3" TUNNEL_URL="$TUNNEL_URL" REPO_NAME="spyder-byte-pixel/sentinel-runner-3" node -e "
+            const fs = require('fs');
+            let cur = {};
+            try { cur = JSON.parse(fs.readFileSync('public/api-endpoint.json', 'utf8')); } catch {}
+            const endpoints = (cur.endpoints && typeof cur.endpoints === 'object' && !Array.isArray(cur.endpoints)) ? cur.endpoints : {};
+            endpoints[process.env.RUNNER_KEY] = { apiUrl: process.env.TUNNEL_URL, repo: process.env.REPO_NAME, updatedAt: new Date().toISOString() };
+            const out = { apiUrl: process.env.TUNNEL_URL, runner: process.env.REPO_NAME, updatedAt: new Date().toISOString(), endpoints };
+            fs.writeFileSync('public/api-endpoint.json', JSON.stringify(out, null, 2) + '\n');
+          "
           git config user.name "Sentinel Runner Bot"
           git config user.email "spyder-byte-pixel@users.noreply.github.com"
           git add public/api-endpoint.json
           if ! git diff --cached --quiet; then
             git commit -m "chore(api): update live endpoint from sentinel-runner-3"
+            git pull --rebase origin main || true
             git push origin main
           fi
           cd ..
