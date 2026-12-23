@@ -26,10 +26,11 @@ const DEFAULT_DB = {
   communities: [],
   opportunities: [
     { id: 'OPP-01', category: 'Hackathon', title: 'Networkathon 2026 — Global Edge Sprint', dates: 'Dec 20, 2026 – Jan 20, 2027', description: 'Started by Baylight Community. +50 pts per daily support code for registered users only.', linkLabel: 'Open Public Site', linkUrl: 'https://nexusprime1112.github.io/sentinel/', status: 'LIVE' },
-    { id: 'OPP-02', category: 'Social', title: 'Next Hackathon — Earn via Posts', dates: 'Announcing Jan 5, 2027', description: 'Just 100 followers needed — join now and earn; more followers = more rewards.', linkLabel: 'WhatsApp Channel', linkUrl: 'https://whatsapp.com/channel/0029Vb9jbRQElagmpJuS9M3D', status: 'UPCOMING' },
+    { id: 'OPP-02', category: 'Social', title: 'Next Hackathon — Earn via Posts', dates: 'Announcing Jan 5, 2027', description: 'Just 100 followers needed — join now and earn; more followers = more rewards.', linkLabel: 'Join & Register', linkUrl: 'https://nexusprime1112.github.io/sentinel/', status: 'UPCOMING' },
     { id: 'OPP-03', category: 'Crypto', title: 'Crypto Build in Public Hackathon', dates: 'Launches Jan 5, 2027 • Meeting Jan 6, 2027 (4:55–5:55 PM)', description: 'Apply even with 0 funds — we provide the funds and promote your launch! You find the team.', linkLabel: 'Meeting Details & RSVP', linkUrl: 'https://calendar.app.google/fRx5u6ByZirH3LsY6', status: 'UPCOMING' },
   ],
   announcements: [],
+  collabs: [],
 };
 
 function readLocalDb() {
@@ -74,6 +75,33 @@ async function githubGetFile(filePath) {
   if (!res.ok) return null;
   const data = await res.json();
   return { sha: data.sha, data: JSON.parse(Buffer.from(data.content, 'base64').toString('utf8')) };
+}
+
+async function githubPutRaw(repo, filePath, rawText, message, tok) {
+  if (!tok) return { ok: false, error: 'Missing GitHub token' };
+  const headers = {
+    Authorization: `token ${tok}`,
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'SentinelServer',
+    'Content-Type': 'application/json',
+  };
+  let sha;
+  try {
+    const chk = await fetch(`https://api.github.com/repos/${repo}/contents/${filePath}`, { headers });
+    if (chk.ok) {
+      const existing = await chk.json();
+      sha = existing.sha;
+    }
+  } catch {
+    // ignore
+  }
+  const content = Buffer.from(rawText, 'utf8').toString('base64');
+  const res = await fetch(`https://api.github.com/repos/${repo}/contents/${filePath}`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ message, content, ...(sha ? { sha } : {}) }),
+  });
+  return { ok: res.ok, status: res.status };
 }
 
 async function githubPutFile(filePath, obj, message) {
@@ -298,6 +326,89 @@ const server = http.createServer(async (req, res) => {
       writeLocalDb(db);
       if (TOKEN) await githubPutFile('data/applications.json', { applications: db.applications, updatedAt: new Date().toISOString() }, `feat(apply): ${app.id || 'new'}`);
       return sendJson(res, 200, { ok: true });
+    }
+
+    if (url.pathname === '/api/collab' && req.method === 'GET') {
+      const db = readLocalDb();
+      if (TOKEN) {
+        const cf = await githubGetFile('data/collabs.json');
+        if (cf?.data?.collabs) db.collabs = cf.data.collabs;
+      }
+      return sendJson(res, 200, { ok: true, collabs: db.collabs || [] });
+    }
+
+    if (url.pathname === '/api/collab' && req.method === 'POST') {
+      const body = await readBody(req);
+      const name = (body.name || '').trim();
+      const email = (body.email || '').trim();
+      const socialUrl = (body.socialUrl || '').trim();
+      const phone = (body.phone || '').trim();
+      if (!name || !email || !socialUrl || !phone) {
+        return sendJson(res, 400, { error: 'Name, email, social media URL, and mobile number are required.' });
+      }
+      const collab = await withWriteLock(async () => {
+        const db = readLocalDb();
+        if (TOKEN) {
+          const cf = await githubGetFile('data/collabs.json');
+          if (cf?.data?.collabs) db.collabs = cf.data.collabs;
+        }
+        const entry = {
+          id: `CLB-${Math.random().toString(16).slice(2, 8).toUpperCase()}`,
+          name,
+          email,
+          socialUrl,
+          phone,
+          status: 'PENDING_REVIEW',
+          slot: '',
+          cloudflareUrl: '',
+          parentSlot: '',
+          createdAt: new Date().toISOString(),
+        };
+        db.collabs = [entry, ...(db.collabs || [])];
+        writeLocalDb(db);
+        if (TOKEN) await githubPutFile('data/collabs.json', { collabs: db.collabs, updatedAt: new Date().toISOString() }, `feat(collab): ${entry.id} ${name}`);
+        return entry;
+      });
+      return sendJson(res, 200, { ok: true, collab });
+    }
+
+    if (url.pathname === '/api/collab/publish' && req.method === 'POST') {
+      const body = await readBody(req);
+      const slot = String(body.slot || '').trim();
+      const cloudflareUrl = String(body.cloudflareUrl || '').trim();
+      const parentSlot = String(body.parentSlot || '').trim();
+      const collabId = String(body.collabId || '').trim();
+      const nexusToken = String(body.nexusToken || process.env.NEXUS_PAGES_TOKEN || '').trim();
+      if (!slot || !/^[a-zA-Z0-9_-]+$/.test(slot) || !/^https?:\/\//i.test(cloudflareUrl)) {
+        return sendJson(res, 400, { error: 'Valid slot ID and Cloudflare URL are required.' });
+      }
+      if (!nexusToken) {
+        return sendJson(res, 400, { error: 'NexusPrime1112 GitHub token is required to publish to cludlnkfrsre.' });
+      }
+      const r1 = await githubPutRaw('NexusPrime1112/cludlnkfrsre', `${slot}/${slot}`, `${cloudflareUrl}\n`, `feat(partner): publish slot ${slot}`, nexusToken);
+      if (!r1.ok) {
+        return sendJson(res, 502, { error: `Failed to write ${slot}/${slot} to NexusPrime1112/cludlnkfrsre (HTTP ${r1.status})` });
+      }
+      await githubPutRaw(
+        'NexusPrime1112/cludlnkfrsre',
+        `${slot}/meta.json`,
+        JSON.stringify({ slot, parentSlot, collabId, updatedAt: new Date().toISOString() }, null, 2) + '\n',
+        `feat(partner): metadata for slot ${slot}`,
+        nexusToken,
+      );
+      await withWriteLock(async () => {
+        const db = readLocalDb();
+        if (TOKEN) {
+          const cf = await githubGetFile('data/collabs.json');
+          if (cf?.data?.collabs) db.collabs = cf.data.collabs;
+        }
+        db.collabs = (db.collabs || []).map((c) =>
+          c.id === collabId ? { ...c, status: 'PUBLISHED', slot, cloudflareUrl, parentSlot } : c,
+        );
+        writeLocalDb(db);
+        if (TOKEN) await githubPutFile('data/collabs.json', { collabs: db.collabs, updatedAt: new Date().toISOString() }, `feat(collab): published ${collabId} -> slot ${slot}`);
+      });
+      return sendJson(res, 200, { ok: true, publicUrl: `https://sentiniel.online/${slot}` });
     }
 
     return sendJson(res, 404, { error: 'Not found' });
