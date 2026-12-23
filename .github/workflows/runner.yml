@@ -1,0 +1,71 @@
+name: Sentinel Backend Runner
+
+on:
+  schedule:
+    - cron: "0 2,5,8,11,14,17,20,23 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sentinel-runner-3
+  cancel-in-progress: true
+
+jobs:
+  run-backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 135
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install cloudflared
+        run: |
+          curl -L --output cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+          sudo dpkg -i cloudflared.deb
+
+      - name: Start server, Quick Tunnel & publish endpoint to NexusPrime1112/sentinel
+        env:
+          PORT: "4455"
+          GITHUB_DATA_REPO: sifihub/sentinel-data
+          GITHUB_TOKEN: ${{ secrets.SIFIHUB_DATA_TOKEN }}
+          NEXUS_PAGES_TOKEN: ${{ secrets.NEXUS_PAGES_TOKEN }}
+        run: |
+          node server/server.mjs > server.log 2>&1 &
+          SERVER_PID=$!
+          sleep 2
+
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:4455 > tunnel.log 2>&1 &
+          TUNNEL_PID=$!
+
+          TUNNEL_URL=""
+          for i in $(seq 1 30); do
+            TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' tunnel.log | head -n 1 || true)
+            if [ -n "$TUNNEL_URL" ]; then
+              break
+            fi
+            sleep 2
+          done
+
+          if [ -z "$TUNNEL_URL" ]; then
+            cat tunnel.log
+            exit 1
+          fi
+
+          echo "LIVE_TUNNEL_URL=$TUNNEL_URL"
+          git clone https://x-access-token:$NEXUS_PAGES_TOKEN@github.com/NexusPrime1112/sentinel.git nexus-frontend
+          cd nexus-frontend
+          node -e "const fs=require('fs');fs.writeFileSync('public/api-endpoint.json', JSON.stringify({apiUrl:'$TUNNEL_URL', runner:'spyder-byte-pixel/sentinel-runner-3', updatedAt:new Date().toISOString()}, null, 2)+'\n');"
+          git config user.name "Sentinel Runner Bot"
+          git config user.email "spyder-byte-pixel@users.noreply.github.com"
+          git add public/api-endpoint.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(api): update live endpoint from sentinel-runner-3"
+            git push origin main
+          fi
+          cd ..
+          rm -rf nexus-frontend
+
+          echo "sentinel-runner-3 active for ~120 minutes..."
+          sleep 7200
+          kill $TUNNEL_PID $SERVER_PID || true
