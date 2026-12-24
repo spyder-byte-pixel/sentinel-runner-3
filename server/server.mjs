@@ -344,15 +344,29 @@ const server = http.createServer(async (req, res) => {
       const socialUrl = (body.socialUrl || '').trim();
       const phone = (body.phone || '').trim();
       const partnerCode = (body.partnerCode || '').trim().toUpperCase();
+      const rawSub = (body.subdomain || body.name || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 24);
+      const subdomain = rawSub || `p${Math.random().toString(36).slice(2, 7)}`;
+      const adNetwork = (body.adNetwork || 'Adsterra').trim();
+      const adScriptUrl = (body.adScriptUrl || '').trim();
+      const verificationMeta = (body.verificationMeta || '').trim();
       if (!name || !email || !socialUrl || !phone) {
         return sendJson(res, 400, { error: 'Name, email, social media URL, and mobile number are required.' });
       }
-      const collab = await withWriteLock(async () => {
+      if (!/^[a-z0-9-]+$/.test(subdomain) || subdomain === 'www' || subdomain === '0') {
+        return sendJson(res, 400, { error: 'Invalid subdomain name. Use lowercase letters, numbers, and hyphens only.' });
+      }
+      const result = await withWriteLock(async () => {
         const db = readLocalDb();
         if (TOKEN) {
           const cf = await githubGetFile('data/collabs.json');
           if (cf?.data?.collabs) db.collabs = cf.data.collabs;
         }
+        if ((db.collabs || []).some((c) => (c.subdomain || '').toLowerCase() === subdomain)) {
+          return { conflict: true };
+        }
+        const parentEntry = partnerCode
+          ? (db.collabs || []).find((c) => (c.assignedPartnerCode || '').toUpperCase() === partnerCode)
+          : null;
         const entry = {
           id: `CLB-${Math.random().toString(16).slice(2, 8).toUpperCase()}`,
           name,
@@ -360,62 +374,124 @@ const server = http.createServer(async (req, res) => {
           socialUrl,
           phone,
           partnerCode,
-          assignedPartnerCode: '',
-          status: 'PENDING_REVIEW',
-          slot: '',
-          cloudflareUrl: '',
-          parentSlot: '',
+          subdomain,
+          parentSubdomain: parentEntry?.subdomain || '',
+          adNetwork,
+          adScriptUrl,
+          verificationMeta,
+          partnerKey: `PK-${Math.random().toString(36).slice(2, 10).toUpperCase()}`,
+          assignedPartnerCode: `PRT-${subdomain.toUpperCase()}`,
+          status: adScriptUrl ? 'PUBLISHED' : 'PENDING_REVIEW',
           createdAt: new Date().toISOString(),
         };
         db.collabs = [entry, ...(db.collabs || [])];
         writeLocalDb(db);
-        if (TOKEN) await githubPutFile('data/collabs.json', { collabs: db.collabs, updatedAt: new Date().toISOString() }, `feat(collab): ${entry.id} ${name}`);
-        return entry;
+        if (TOKEN) await githubPutFile('data/collabs.json', { collabs: db.collabs, updatedAt: new Date().toISOString() }, `feat(collab): ${entry.id} ${subdomain}.sentiniel.online`);
+        const nexusTok = process.env.NEXUS_PAGES_TOKEN || '';
+        if (nexusTok) {
+          await githubPutRaw(
+            'NexusPrime1112/cludlnkfrsre',
+            `subdomains/${subdomain}.json`,
+            JSON.stringify({ subdomain, parentSubdomain: entry.parentSubdomain, adNetwork, adScriptUrl, verificationMeta, assignedPartnerCode: entry.assignedPartnerCode, status: 'LIVE', updatedAt: entry.createdAt }, null, 2) + '\n',
+            `feat(subdomain): register ${subdomain}.sentiniel.online`,
+            nexusTok,
+          );
+        }
+        return { entry };
       });
-      return sendJson(res, 200, { ok: true, collab });
+      if (result.conflict) {
+        return sendJson(res, 409, { error: `Subdomain "${subdomain}.sentiniel.online" is already taken. Try another name.` });
+      }
+      return sendJson(res, 200, { ok: true, collab: result.entry, subdomainUrl: `https://${result.entry.subdomain}.sentiniel.online` });
+    }
+
+    if (url.pathname === '/api/collab/update-ads' && req.method === 'POST') {
+      const body = await readBody(req);
+      const subdomain = String(body.subdomain || '').trim().toLowerCase();
+      const partnerKey = String(body.partnerKey || '').trim().toUpperCase();
+      const adNetwork = String(body.adNetwork || 'Adsterra').trim();
+      const adScriptUrl = String(body.adScriptUrl || '').trim();
+      const verificationMeta = String(body.verificationMeta || '').trim();
+      if (!subdomain || !partnerKey) {
+        return sendJson(res, 400, { error: 'Subdomain and Partner Key are required.' });
+      }
+      if (adScriptUrl && !/^https?:\/\//i.test(adScriptUrl)) {
+        return sendJson(res, 400, { error: 'Ad Script URL must start with https:// or http://' });
+      }
+      const updated = await withWriteLock(async () => {
+        const db = readLocalDb();
+        if (TOKEN) {
+          const cf = await githubGetFile('data/collabs.json');
+          if (cf?.data?.collabs) db.collabs = cf.data.collabs;
+        }
+        const idx = (db.collabs || []).findIndex(
+          (c) => (c.subdomain || '').toLowerCase() === subdomain && (c.partnerKey || '').toUpperCase() === partnerKey,
+        );
+        if (idx === -1) return null;
+        db.collabs[idx] = {
+          ...db.collabs[idx],
+          adNetwork,
+          adScriptUrl,
+          verificationMeta,
+          status: adScriptUrl ? 'PUBLISHED' : db.collabs[idx].status,
+          updatedAt: new Date().toISOString(),
+        };
+        writeLocalDb(db);
+        if (TOKEN) await githubPutFile('data/collabs.json', { collabs: db.collabs, updatedAt: new Date().toISOString() }, `feat(collab): client ad update ${subdomain}`);
+        const nexusTok = process.env.NEXUS_PAGES_TOKEN || '';
+        if (nexusTok) {
+          const e = db.collabs[idx];
+          await githubPutRaw(
+            'NexusPrime1112/cludlnkfrsre',
+            `subdomains/${subdomain}.json`,
+            JSON.stringify({ subdomain, parentSubdomain: e.parentSubdomain || '', adNetwork, adScriptUrl, verificationMeta, assignedPartnerCode: e.assignedPartnerCode, status: 'LIVE', updatedAt: e.updatedAt }, null, 2) + '\n',
+            `feat(subdomain): client update ${subdomain}.sentiniel.online`,
+            nexusTok,
+          );
+        }
+        return db.collabs[idx];
+      });
+      if (!updated) return sendJson(res, 403, { error: 'Invalid Subdomain or Partner Key.' });
+      return sendJson(res, 200, { ok: true, collab: updated });
     }
 
     if (url.pathname === '/api/collab/publish' && req.method === 'POST') {
       const body = await readBody(req);
-      const slot = String(body.slot || '').replace(/^\/+|\/+$/g, '').trim();
-      const cloudflareUrl = String(body.cloudflareUrl || '').trim();
-      const parentSlot = String(body.parentSlot || '').trim();
+      const subdomain = String(body.subdomain || body.slot || '').trim().toLowerCase();
+      const parentSubdomain = String(body.parentSubdomain || body.parentSlot || '').trim().toLowerCase();
+      const adNetwork = String(body.adNetwork || 'Adsterra').trim();
+      const adScriptUrl = String(body.adScriptUrl || '').trim();
+      const verificationMeta = String(body.verificationMeta || '').trim();
       const collabId = String(body.collabId || '').trim();
       const nexusToken = String(body.nexusToken || process.env.NEXUS_PAGES_TOKEN || '').trim();
-      if (!slot || !/^[a-zA-Z0-9_-]+(\/[a-zA-Z0-9_-]+)*$/.test(slot) || !/^https?:\/\//i.test(cloudflareUrl)) {
-        return sendJson(res, 400, { error: 'Valid nested Slot Path (e.g. 1 or 1/1) and Cloudflare URL are required.' });
+      if (!subdomain || !/^[a-z0-9-]+$/.test(subdomain)) {
+        return sendJson(res, 400, { error: 'Valid subdomain (e.g. hello or 0 for house) is required.' });
       }
       if (!nexusToken) {
         return sendJson(res, 400, { error: 'NexusPrime1112 GitHub token is required to publish to cludlnkfrsre.' });
       }
-      const assignedPartnerCode = `PRT-${slot.replace(/\//g, '-').toUpperCase()}`;
-      const indexHtml = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="sentinel-partner-url" content="${cloudflareUrl}" />
-    <meta name="sentinel-partner-code" content="${assignedPartnerCode}" />
-    <title>Sentinel Partner ${slot}</title>
-    <style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;overflow:hidden;}</style>
-  </head>
-  <body>
-    <iframe src="${cloudflareUrl}" allow="autoplay; fullscreen; clipboard-read; clipboard-write"></iframe>
-  </body>
-</html>
-`;
-      const r1 = await githubPutRaw('NexusPrime1112/cludlnkfrsre', `${slot}/index.html`, indexHtml, `feat(partner): publish ${slot}/index.html`, nexusToken);
-      if (!r1.ok) {
-        return sendJson(res, 502, { error: `Failed to write ${slot}/index.html to NexusPrime1112/cludlnkfrsre (HTTP ${r1.status})` });
-      }
-      await githubPutRaw('NexusPrime1112/cludlnkfrsre', `${slot}/url.txt`, `${cloudflareUrl}\n`, `feat(partner): publish ${slot}/url.txt`, nexusToken);
-      await githubPutRaw(
+      const assignedPartnerCode = `PRT-${subdomain.toUpperCase()}`;
+      const payload = {
+        subdomain,
+        parentSubdomain,
+        adNetwork,
+        adScriptUrl,
+        verificationMeta,
+        assignedPartnerCode,
+        collabId,
+        status: 'LIVE',
+        updatedAt: new Date().toISOString(),
+      };
+      const r1 = await githubPutRaw(
         'NexusPrime1112/cludlnkfrsre',
-        `${slot}/meta.json`,
-        JSON.stringify({ slot, parentSlot, assignedPartnerCode, collabId, cloudflareUrl, updatedAt: new Date().toISOString() }, null, 2) + '\n',
-        `feat(partner): metadata for slot ${slot}`,
+        `subdomains/${subdomain}.json`,
+        JSON.stringify(payload, null, 2) + '\n',
+        `feat(subdomain): publish ${subdomain}.sentiniel.online`,
         nexusToken,
       );
+      if (!r1.ok) {
+        return sendJson(res, 502, { error: `Failed to write subdomains/${subdomain}.json to NexusPrime1112/cludlnkfrsre (HTTP ${r1.status})` });
+      }
       await withWriteLock(async () => {
         const db = readLocalDb();
         if (TOKEN) {
@@ -423,12 +499,14 @@ const server = http.createServer(async (req, res) => {
           if (cf?.data?.collabs) db.collabs = cf.data.collabs;
         }
         db.collabs = (db.collabs || []).map((c) =>
-          c.id === collabId ? { ...c, status: 'PUBLISHED', slot, cloudflareUrl, parentSlot, assignedPartnerCode } : c,
+          c.id === collabId || (c.subdomain || '').toLowerCase() === subdomain
+            ? { ...c, status: 'PUBLISHED', subdomain, parentSubdomain, adNetwork, adScriptUrl, verificationMeta, assignedPartnerCode }
+            : c,
         );
         writeLocalDb(db);
-        if (TOKEN) await githubPutFile('data/collabs.json', { collabs: db.collabs, updatedAt: new Date().toISOString() }, `feat(collab): published ${collabId} -> slot ${slot}`);
+        if (TOKEN) await githubPutFile('data/collabs.json', { collabs: db.collabs, updatedAt: new Date().toISOString() }, `feat(collab): published ${subdomain}.sentiniel.online`);
       });
-      return sendJson(res, 200, { ok: true, assignedPartnerCode, publicUrl: `https://sentiniel.online/${slot}` });
+      return sendJson(res, 200, { ok: true, assignedPartnerCode, publicUrl: `https://${subdomain}.sentiniel.online` });
     }
 
     return sendJson(res, 404, { error: 'Not found' });
