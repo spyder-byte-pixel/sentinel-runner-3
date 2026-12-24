@@ -384,7 +384,13 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const subdomain = String(body.subdomain || '').trim().toLowerCase();
       const partnerKey = String(body.partnerKey || '').trim().toUpperCase();
+      const emailChoice = String(body.emailChoice || 'new');
+      const providedEmail = String(body.providedEmail || '').trim();
+      const providedPassword = String(body.providedPassword || '');
       if (!subdomain || !partnerKey) return sendJson(res, 400, { error: 'Subdomain and Partner Key required.' });
+      if (emailChoice === 'existing' && (!providedEmail || !providedPassword)) {
+        return sendJson(res, 400, { error: 'Please enter your Email ID and Password.' });
+      }
       const updated = await withWriteLock(async () => {
         const db = readLocalDb();
         if (TOKEN) {
@@ -396,6 +402,9 @@ const server = http.createServer(async (req, res) => {
         );
         if (idx === -1) return null;
         db.collabs[idx].preSetupRequested = true;
+        db.collabs[idx].preSetupEmailChoice = emailChoice;
+        db.collabs[idx].preSetupProvidedEmail = providedEmail;
+        db.collabs[idx].preSetupProvidedPassword = providedPassword;
         db.collabs[idx].preSetupStatus = db.collabs[idx].preSetupStatus === 'READY' ? 'READY' : 'PENDING_24H';
         db.collabs[idx].preSetupRequestedAt = new Date().toISOString();
         writeLocalDb(db);
