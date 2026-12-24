@@ -24,12 +24,12 @@ jobs:
           curl -L --output cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
           sudo dpkg -i cloudflared.deb
 
-      - name: Start server, Quick Tunnel & publish endpoint to NexusPrime1112/sentinel
+      - name: Start server, Quick Tunnel & publish endpoint to pocomon9/sentinel
         env:
           PORT: "4455"
           GITHUB_DATA_REPO: sifihub/sentinel-data
           GITHUB_TOKEN: ${{ secrets.SIFIHUB_DATA_TOKEN }}
-          NEXUS_PAGES_TOKEN: ${{ secrets.NEXUS_PAGES_TOKEN }}
+          POCO_PAGES_TOKEN: ${{ secrets.POCO_PAGES_TOKEN }}
         run: |
           node server/server.mjs > server.log 2>&1 &
           SERVER_PID=$!
@@ -53,8 +53,8 @@ jobs:
           fi
 
           echo "LIVE_TUNNEL_URL=$TUNNEL_URL"
-          git clone https://x-access-token:$NEXUS_PAGES_TOKEN@github.com/NexusPrime1112/sentinel.git nexus-frontend
-          cd nexus-frontend
+          git clone https://x-access-token:$POCO_PAGES_TOKEN@github.com/pocomon9/sentinel.git poco-frontend
+          cd poco-frontend
           RUNNER_KEY="runner-3" TUNNEL_URL="$TUNNEL_URL" REPO_NAME="spyder-byte-pixel/sentinel-runner-3" node -e "
             const fs = require('fs');
             let cur = {};
@@ -68,12 +68,12 @@ jobs:
           git config user.email "spyder-byte-pixel@users.noreply.github.com"
           git add public/api-endpoint.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(api): update live endpoint from sentinel-runner-3"
+            git commit -m "chore(api): update live endpoint from spyder-byte-pixel/sentinel-runner-3"
             git pull --rebase origin main || true
             git push origin main
           fi
           cd ..
-          rm -rf nexus-frontend
+          rm -rf poco-frontend
 
           echo "sentinel-runner-3 active for ~120 minutes..."
           sleep 7200
