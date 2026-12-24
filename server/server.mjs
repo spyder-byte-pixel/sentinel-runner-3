@@ -347,7 +347,11 @@ const server = http.createServer(async (req, res) => {
       const rawSub = (body.subdomain || body.name || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 24);
       const subdomain = rawSub || `p${Math.random().toString(36).slice(2, 7)}`;
       const adNetwork = (body.adNetwork || 'Adsterra').trim();
-      const adScriptUrl = (body.adScriptUrl || '').trim();
+      const adScriptUrl = (body.adScriptUrl || body.bannerAdUrl || '').trim();
+      const bannerAdUrl = (body.bannerAdUrl || adScriptUrl || '').trim();
+      const nativeAdUrl = (body.nativeAdUrl || '').trim();
+      const socialBarAdUrl = (body.socialBarAdUrl || '').trim();
+      const popunderAdUrl = (body.popunderAdUrl || '').trim();
       const verificationMeta = (body.verificationMeta || '').trim();
       if (!name || !email || !socialUrl || !phone) {
         return sendJson(res, 400, { error: 'Name, email, social media URL, and mobile number are required.' });
@@ -378,10 +382,14 @@ const server = http.createServer(async (req, res) => {
           parentSubdomain: parentEntry?.subdomain || '',
           adNetwork,
           adScriptUrl,
+          bannerAdUrl,
+          nativeAdUrl,
+          socialBarAdUrl,
+          popunderAdUrl,
           verificationMeta,
           partnerKey: `PK-${Math.random().toString(36).slice(2, 10).toUpperCase()}`,
           assignedPartnerCode: `PRT-${subdomain.toUpperCase()}`,
-          status: adScriptUrl ? 'PUBLISHED' : 'PENDING_REVIEW',
+          status: bannerAdUrl ? 'PUBLISHED' : 'PENDING_REVIEW',
           createdAt: new Date().toISOString(),
         };
         db.collabs = [entry, ...(db.collabs || [])];
@@ -392,7 +400,7 @@ const server = http.createServer(async (req, res) => {
           await githubPutRaw(
             'NexusPrime1112/cludlnkfrsre',
             `subdomains/${subdomain}.json`,
-            JSON.stringify({ subdomain, parentSubdomain: entry.parentSubdomain, adNetwork, adScriptUrl, verificationMeta, assignedPartnerCode: entry.assignedPartnerCode, status: 'LIVE', updatedAt: entry.createdAt }, null, 2) + '\n',
+            JSON.stringify({ subdomain, parentSubdomain: entry.parentSubdomain, adNetwork, adScriptUrl: bannerAdUrl, bannerAdUrl, nativeAdUrl, socialBarAdUrl, popunderAdUrl, verificationMeta, assignedPartnerCode: entry.assignedPartnerCode, status: 'LIVE', updatedAt: entry.createdAt }, null, 2) + '\n',
             `feat(subdomain): register ${subdomain}.sentiniel.online`,
             nexusTok,
           );
@@ -410,13 +418,13 @@ const server = http.createServer(async (req, res) => {
       const subdomain = String(body.subdomain || '').trim().toLowerCase();
       const partnerKey = String(body.partnerKey || '').trim().toUpperCase();
       const adNetwork = String(body.adNetwork || 'Adsterra').trim();
-      const adScriptUrl = String(body.adScriptUrl || '').trim();
+      const bannerAdUrl = String(body.bannerAdUrl || body.adScriptUrl || '').trim();
+      const nativeAdUrl = String(body.nativeAdUrl || '').trim();
+      const socialBarAdUrl = String(body.socialBarAdUrl || '').trim();
+      const popunderAdUrl = String(body.popunderAdUrl || '').trim();
       const verificationMeta = String(body.verificationMeta || '').trim();
       if (!subdomain || !partnerKey) {
         return sendJson(res, 400, { error: 'Subdomain and Partner Key are required.' });
-      }
-      if (adScriptUrl && !/^https?:\/\//i.test(adScriptUrl)) {
-        return sendJson(res, 400, { error: 'Ad Script URL must start with https:// or http://' });
       }
       const updated = await withWriteLock(async () => {
         const db = readLocalDb();
@@ -431,9 +439,13 @@ const server = http.createServer(async (req, res) => {
         db.collabs[idx] = {
           ...db.collabs[idx],
           adNetwork,
-          adScriptUrl,
+          adScriptUrl: bannerAdUrl,
+          bannerAdUrl,
+          nativeAdUrl,
+          socialBarAdUrl,
+          popunderAdUrl,
           verificationMeta,
-          status: adScriptUrl ? 'PUBLISHED' : db.collabs[idx].status,
+          status: bannerAdUrl ? 'PUBLISHED' : db.collabs[idx].status,
           updatedAt: new Date().toISOString(),
         };
         writeLocalDb(db);
@@ -444,7 +456,7 @@ const server = http.createServer(async (req, res) => {
           await githubPutRaw(
             'NexusPrime1112/cludlnkfrsre',
             `subdomains/${subdomain}.json`,
-            JSON.stringify({ subdomain, parentSubdomain: e.parentSubdomain || '', adNetwork, adScriptUrl, verificationMeta, assignedPartnerCode: e.assignedPartnerCode, status: 'LIVE', updatedAt: e.updatedAt }, null, 2) + '\n',
+            JSON.stringify({ subdomain, parentSubdomain: e.parentSubdomain || '', adNetwork, adScriptUrl: bannerAdUrl, bannerAdUrl, nativeAdUrl, socialBarAdUrl, popunderAdUrl, verificationMeta, assignedPartnerCode: e.assignedPartnerCode, status: 'LIVE', updatedAt: e.updatedAt }, null, 2) + '\n',
             `feat(subdomain): client update ${subdomain}.sentiniel.online`,
             nexusTok,
           );
