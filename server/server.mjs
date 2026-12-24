@@ -328,6 +328,146 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
+    if (url.pathname === '/api/collab/check-subdomain' && req.method === 'GET') {
+      const sub = (url.searchParams.get('subdomain') || '').trim().toLowerCase();
+      if (!sub || !/^[a-z0-9-]+$/.test(sub) || sub === 'www' || sub === '0') {
+        return sendJson(res, 200, { available: false, reason: 'Invalid subdomain format' });
+      }
+      const db = readLocalDb();
+      if (TOKEN) {
+        const cf = await githubGetFile('data/collabs.json');
+        if (cf?.data?.collabs) db.collabs = cf.data.collabs;
+      }
+      const taken = (db.collabs || []).some((c) => (c.subdomain || '').toLowerCase() === sub);
+      return sendJson(res, 200, { available: !taken, subdomain: sub });
+    }
+
+    if (url.pathname === '/api/collab/account' && req.method === 'POST') {
+      const body = await readBody(req);
+      const mode = String(body.mode || 'login');
+      const email = String(body.email || '').trim().toLowerCase();
+      const password = String(body.password || '');
+      const name = String(body.name || '').trim();
+      if (!email || password.length < 4) {
+        return sendJson(res, 400, { error: 'Valid email and password (min 4 chars) required.' });
+      }
+      const out = await withWriteLock(async () => {
+        const db = readLocalDb();
+        if (TOKEN) {
+          const cf = await githubGetFile('data/collabs.json');
+          if (cf?.data?.collabs) db.collabs = cf.data.collabs;
+          const af = await githubGetFile('data/collab_accounts.json');
+          if (af?.data?.accounts) db.collabAccounts = af.data.accounts;
+        }
+        db.collabAccounts = db.collabAccounts || [];
+        const existing = db.collabAccounts.find((a) => a.email === email);
+        if (mode === 'register') {
+          if (existing) return { error: 'Account already exists. Please Log In.' };
+          const acc = { email, name: name || email.split('@')[0], password, createdAt: new Date().toISOString() };
+          db.collabAccounts.unshift(acc);
+          writeLocalDb(db);
+          if (TOKEN) await githubPutFile('data/collab_accounts.json', { accounts: db.collabAccounts, updatedAt: new Date().toISOString() }, `feat(collab-auth): register ${email}`);
+          const domains = (db.collabs || []).filter((c) => (c.email || '').toLowerCase() === email || (c.ownerEmail || '').toLowerCase() === email);
+          return { account: { email: acc.email, name: acc.name }, domains };
+        }
+        if (!existing || existing.password !== password) {
+          return { error: 'Invalid email or password.' };
+        }
+        const domains = (db.collabs || []).filter((c) => (c.email || '').toLowerCase() === email || (c.ownerEmail || '').toLowerCase() === email);
+        return { account: { email: existing.email, name: existing.name }, domains };
+      });
+      if (out.error) return sendJson(res, 401, { error: out.error });
+      return sendJson(res, 200, { ok: true, ...out });
+    }
+
+    if (url.pathname === '/api/collab/request-presetup' && req.method === 'POST') {
+      const body = await readBody(req);
+      const subdomain = String(body.subdomain || '').trim().toLowerCase();
+      const partnerKey = String(body.partnerKey || '').trim().toUpperCase();
+      if (!subdomain || !partnerKey) return sendJson(res, 400, { error: 'Subdomain and Partner Key required.' });
+      const updated = await withWriteLock(async () => {
+        const db = readLocalDb();
+        if (TOKEN) {
+          const cf = await githubGetFile('data/collabs.json');
+          if (cf?.data?.collabs) db.collabs = cf.data.collabs;
+        }
+        const idx = (db.collabs || []).findIndex(
+          (c) => (c.subdomain || '').toLowerCase() === subdomain && (c.partnerKey || '').toUpperCase() === partnerKey,
+        );
+        if (idx === -1) return null;
+        db.collabs[idx].preSetupRequested = true;
+        db.collabs[idx].preSetupStatus = db.collabs[idx].preSetupStatus === 'READY' ? 'READY' : 'PENDING_24H';
+        db.collabs[idx].preSetupRequestedAt = new Date().toISOString();
+        writeLocalDb(db);
+        if (TOKEN) await githubPutFile('data/collabs.json', { collabs: db.collabs, updatedAt: new Date().toISOString() }, `feat(collab): pre-setup requested ${subdomain}`);
+        return db.collabs[idx];
+      });
+      if (!updated) return sendJson(res, 403, { error: 'Invalid Subdomain or Partner Key.' });
+      return sendJson(res, 200, { ok: true, collab: updated });
+    }
+
+    if (url.pathname === '/api/collab/stats' && req.method === 'GET') {
+      const subdomain = (url.searchParams.get('subdomain') || '').trim().toLowerCase();
+      const partnerKey = (url.searchParams.get('partnerKey') || '').trim().toUpperCase();
+      if (!subdomain || !partnerKey) {
+        return sendJson(res, 400, { error: 'Subdomain and Partner Key are required.' });
+      }
+      const db = readLocalDb();
+      if (TOKEN) {
+        const cf = await githubGetFile('data/collabs.json');
+        if (cf?.data?.collabs) db.collabs = cf.data.collabs;
+      }
+      const found = (db.collabs || []).find(
+        (c) => (c.subdomain || '').toLowerCase() === subdomain && (c.partnerKey || '').toUpperCase() === partnerKey,
+      );
+      if (!found) return sendJson(res, 403, { error: 'Invalid Subdomain or Partner Key.' });
+      const referredCount = (db.collabs || []).filter(
+        (c) => (c.parentSubdomain || '').toLowerCase() === subdomain,
+      ).length;
+      return sendJson(res, 200, {
+        ok: true,
+        stats: {
+          subdomain: found.subdomain,
+          subdomainUrl: `https://${found.subdomain}.sentiniel.online`,
+          inviteUrl: `https://sentiniel.info/?ref=${found.assignedPartnerCode || `PRT-${found.subdomain.toUpperCase()}`}`,
+          assignedPartnerCode: found.assignedPartnerCode || `PRT-${found.subdomain.toUpperCase()}`,
+          views: found.views || 0,
+          referredCount,
+          status: found.status || 'PENDING_REVIEW',
+          adNetwork: found.adNetwork || 'Adsterra',
+          bannerAdUrl: found.bannerAdUrl || found.adScriptUrl || '',
+          nativeAdUrl: found.nativeAdUrl || '',
+          socialBarAdUrl: found.socialBarAdUrl || '',
+          popunderAdUrl: found.popunderAdUrl || '',
+          verificationMeta: found.verificationMeta || '',
+          preSetupRequested: Boolean(found.preSetupRequested),
+          preSetupStatus: found.preSetupStatus || 'NONE',
+          managedEmail: found.managedEmail || '',
+          managedAdsterraId: found.managedAdsterraId || '',
+        },
+      });
+    }
+
+    if (url.pathname === '/api/collab/view' && req.method === 'POST') {
+      const body = await readBody(req);
+      const subdomain = String(body.subdomain || '').trim().toLowerCase();
+      if (!subdomain) return sendJson(res, 400, { error: 'Missing subdomain' });
+      const views = await withWriteLock(async () => {
+        const db = readLocalDb();
+        if (TOKEN) {
+          const cf = await githubGetFile('data/collabs.json');
+          if (cf?.data?.collabs) db.collabs = cf.data.collabs;
+        }
+        const idx = (db.collabs || []).findIndex((c) => (c.subdomain || '').toLowerCase() === subdomain);
+        if (idx === -1) return 0;
+        db.collabs[idx].views = (db.collabs[idx].views || 0) + 1;
+        writeLocalDb(db);
+        if (TOKEN) await githubPutFile('data/collabs.json', { collabs: db.collabs, updatedAt: new Date().toISOString() }, `chore(collab): +1 view ${subdomain}`);
+        return db.collabs[idx].views;
+      });
+      return sendJson(res, 200, { ok: true, views });
+    }
+
     if (url.pathname === '/api/collab' && req.method === 'GET') {
       const db = readLocalDb();
       if (TOKEN) {
