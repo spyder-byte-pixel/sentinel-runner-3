@@ -453,6 +453,7 @@ const server = http.createServer(async (req, res) => {
           preSetupStatus: found.preSetupStatus || 'NONE',
           managedEmail: found.managedEmail || found.preSetupProvidedEmail || '',
           managedEmailPass: found.managedEmailPass || found.preSetupProvidedPassword || '',
+          managedAdPlatformUrl: found.managedAdPlatformUrl || '',
           managedAdPlatformId: found.managedAdPlatformId || '',
           managedAdPlatformPass: found.managedAdPlatformPass || '',
         },
@@ -630,6 +631,7 @@ const server = http.createServer(async (req, res) => {
       const verificationMeta = String(body.verificationMeta || '').trim();
       const managedEmail = String(body.managedEmail || '').trim();
       const managedEmailPass = String(body.managedEmailPass || '').trim();
+      const managedAdPlatformUrl = String(body.managedAdPlatformUrl || '').trim();
       const managedAdPlatformId = String(body.managedAdPlatformId || '').trim();
       const managedAdPlatformPass = String(body.managedAdPlatformPass || '').trim();
       const collabId = String(body.collabId || '').trim();
@@ -689,6 +691,7 @@ const server = http.createServer(async (req, res) => {
                 verificationMeta,
                 managedEmail,
                 managedEmailPass,
+                managedAdPlatformUrl,
                 managedAdPlatformId,
                 managedAdPlatformPass,
                 preSetupStatus: hasCreds ? 'READY' : c.preSetupStatus,
