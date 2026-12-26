@@ -27,7 +27,7 @@ const DEFAULT_DB = {
   opportunities: [
     { id: 'OPP-01', category: 'Hackathon', title: 'Networkathon 2026 — Global Edge Sprint', dates: 'Dec 20, 2026 – Jan 20, 2027', description: 'Started by Baylight Community. +50 pts per daily support code for registered users only.', linkLabel: 'Open Public Site', linkUrl: 'https://nexusprime1112.github.io/sentinel/', status: 'LIVE' },
     { id: 'OPP-02', category: 'Social', title: 'Next Hackathon — Earn via Posts', dates: 'Announcing Jan 5, 2027', description: 'Just 100 followers needed — join now and earn; more followers = more rewards.', linkLabel: 'Join & Register', linkUrl: 'https://nexusprime1112.github.io/sentinel/', status: 'UPCOMING' },
-    { id: 'OPP-03', category: 'Crypto', title: 'Crypto Build in Public Hackathon', dates: 'Launches Jan 5, 2027 • Meeting Jan 6, 2027 (4:55–5:55 PM)', description: 'Apply even with 0 funds — we provide the funds and promote your launch! You find the team.', linkLabel: 'Meeting Details & RSVP', linkUrl: 'https://calendar.app.google/fRx5u6ByZirH3LsY6', status: 'UPCOMING' },
+    { id: 'OPP-03', category: 'Crypto', title: 'Crypto Build in Public Hackathon', dates: 'Launches Jan 5, 2027', description: 'Apply even with 0 funds — we provide the funds and promote your launch! You find the team.', linkLabel: 'Join & Register', linkUrl: 'https://sentiniel.online/', status: 'UPCOMING' },
   ],
   announcements: [],
   collabs: [],
@@ -61,8 +61,10 @@ async function loadDbWithGitHub() {
   if (TOKEN) {
     const usersFile = await githubGetFile('data/users.json');
     const appsFile = await githubGetFile('data/applications.json');
+    const annsFile = await githubGetFile('data/announcements.json');
     if (usersFile?.data?.users) db.users = usersFile.data.users;
     if (appsFile?.data?.applications) db.applications = appsFile.data.applications;
+    if (annsFile?.data?.announcements) db.announcements = annsFile.data.announcements;
     writeLocalDb(db);
   }
   return db;
@@ -179,14 +181,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/api/db' && req.method === 'GET') {
-      const db = readLocalDb();
-      if (TOKEN) {
-        const usersFile = await githubGetFile('data/users.json');
-        const appsFile = await githubGetFile('data/applications.json');
-        if (usersFile?.data?.users) db.users = usersFile.data.users;
-        if (appsFile?.data?.applications) db.applications = appsFile.data.applications;
-        writeLocalDb(db);
-      }
+      const db = await loadDbWithGitHub();
       return sendJson(res, 200, db);
     }
 
@@ -196,8 +191,30 @@ const server = http.createServer(async (req, res) => {
       if (TOKEN) {
         await githubPutFile('data/users.json', { users: db.users || [], updatedAt: new Date().toISOString() }, 'chore(admin): push users');
         await githubPutFile('data/applications.json', { applications: db.applications || [], updatedAt: new Date().toISOString() }, 'chore(admin): push applications');
+        await githubPutFile('data/announcements.json', { announcements: db.announcements || [], updatedAt: new Date().toISOString() }, 'chore(admin): push announcements');
       }
       return sendJson(res, 200, { ok: true });
+    }
+
+    if (url.pathname === '/api/announcements' && req.method === 'GET') {
+      const email = (url.searchParams.get('email') || '').trim().toLowerCase();
+      const id = (url.searchParams.get('id') || '').trim().toLowerCase();
+      const db = await loadDbWithGitHub();
+      const myTracks = [];
+      if (email || id) {
+        for (const a of db.applications || []) {
+          const aEmail = (a.applicantEmail || '').trim().toLowerCase();
+          const aId = (a.applicantDid || a.id || '').trim().toLowerCase();
+          if ((email && aEmail === email) || (id && aId === id)) {
+            if (a.trackTitle) myTracks.push(a.trackTitle);
+            if (a.trackId) myTracks.push(a.trackId);
+          }
+        }
+      }
+      return sendJson(res, 200, {
+        announcements: db.announcements || [],
+        myTracks: Array.from(new Set(myTracks)),
+      });
     }
 
     if (url.pathname === '/api/login' && req.method === 'POST') {
