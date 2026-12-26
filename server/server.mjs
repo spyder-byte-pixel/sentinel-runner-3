@@ -72,8 +72,8 @@ async function loadDbWithGitHub() {
 
 async function githubGetFile(filePath) {
   if (!TOKEN) return null;
-  const res = await fetch(`https://api.github.com/repos/${REPO}/contents/${filePath}`, {
-    headers: { Authorization: `token ${TOKEN}`, Accept: 'application/vnd.github+json', 'User-Agent': 'SentinelServer' },
+  const res = await fetch(`https://api.github.com/repos/${REPO}/contents/${filePath}?t=${Date.now()}`, {
+    headers: { Authorization: `token ${TOKEN}`, Accept: 'application/vnd.github+json', 'User-Agent': 'SentinelServer', 'Cache-Control': 'no-cache' },
   });
   if (!res.ok) return null;
   const data = await res.json();
