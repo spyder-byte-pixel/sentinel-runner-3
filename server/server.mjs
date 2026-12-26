@@ -49,6 +49,7 @@ function writeLocalDb(db) {
 }
 
 let writeQueue = Promise.resolve();
+let inFlightRequests = 0;
 function withWriteLock(fn) {
   const next = writeQueue.then(fn, fn);
   writeQueue = next.catch(() => {});
@@ -138,6 +139,8 @@ async function readBody(req) {
 }
 
 const server = http.createServer(async (req, res) => {
+  inFlightRequests++;
+  res.on('finish', () => { inFlightRequests = Math.max(0, inFlightRequests - 1); });
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
@@ -172,7 +175,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/api/health') {
-      return sendJson(res, 200, { ok: true, repo: REPO, githubConfigured: Boolean(TOKEN) });
+      return sendJson(res, 200, { ok: true, repo: REPO, githubConfigured: Boolean(TOKEN), activeRequests: inFlightRequests });
     }
 
     if (url.pathname === '/api/db' && req.method === 'GET') {
