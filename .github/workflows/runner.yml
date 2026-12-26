@@ -24,12 +24,12 @@ jobs:
           curl -L --output cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
           sudo dpkg -i cloudflared.deb
 
-      - name: Start server, Quick Tunnel & publish endpoint to pocomon9/sentinel
+      - name: Start server, Quick Tunnel & publish to cludlnkfrsre/endpoints.json (zero webapp rebuild!)
         env:
           PORT: "4455"
           GITHUB_DATA_REPO: sifihub/sentinel-data
           GITHUB_TOKEN: ${{ secrets.SIFIHUB_DATA_TOKEN }}
-          POCO_PAGES_TOKEN: ${{ secrets.POCO_PAGES_TOKEN }}
+          NEXUS_PAGES_TOKEN: ${{ secrets.NEXUS_PAGES_TOKEN }}
         run: |
           node server/server.mjs > server.log 2>&1 &
           SERVER_PID=$!
@@ -53,27 +53,33 @@ jobs:
           fi
 
           echo "LIVE_TUNNEL_URL=$TUNNEL_URL"
-          git clone https://x-access-token:$POCO_PAGES_TOKEN@github.com/pocomon9/sentinel.git poco-frontend
-          cd poco-frontend
+          git clone https://x-access-token:$NEXUS_PAGES_TOKEN@github.com/NexusPrime1112/cludlnkfrsre.git reg-repo
+          cd reg-repo
           RUNNER_KEY="runner-3" TUNNEL_URL="$TUNNEL_URL" REPO_NAME="spyder-byte-pixel/sentinel-runner-3" node -e "
             const fs = require('fs');
             let cur = {};
-            try { cur = JSON.parse(fs.readFileSync('public/api-endpoint.json', 'utf8')); } catch {}
-            const endpoints = (cur.endpoints && typeof cur.endpoints === 'object' && !Array.isArray(cur.endpoints)) ? cur.endpoints : {};
+            try { cur = JSON.parse(fs.readFileSync('endpoints.json', 'utf8')); } catch {}
+            const rawMap = (cur.endpoints && typeof cur.endpoints === 'object' && !Array.isArray(cur.endpoints)) ? cur.endpoints : {};
+            const cutoff = Date.now() - 150 * 60 * 1000;
+            const endpoints = {};
+            for (const [k, v] of Object.entries(rawMap)) {
+              const ts = v && v.updatedAt ? Date.parse(v.updatedAt) : 0;
+              if (ts >= cutoff) endpoints[k] = v;
+            }
             endpoints[process.env.RUNNER_KEY] = { apiUrl: process.env.TUNNEL_URL, repo: process.env.REPO_NAME, updatedAt: new Date().toISOString() };
             const out = { apiUrl: process.env.TUNNEL_URL, runner: process.env.REPO_NAME, updatedAt: new Date().toISOString(), endpoints };
-            fs.writeFileSync('public/api-endpoint.json', JSON.stringify(out, null, 2) + '\n');
+            fs.writeFileSync('endpoints.json', JSON.stringify(out, null, 2) + '\n');
           "
           git config user.name "Sentinel Runner Bot"
           git config user.email "spyder-byte-pixel@users.noreply.github.com"
-          git add public/api-endpoint.json
+          git add endpoints.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(api): update live endpoint from spyder-byte-pixel/sentinel-runner-3"
+            git commit -m "chore(registry): update runner-3 and prune dead runners"
             git pull --rebase origin main || true
             git push origin main
           fi
           cd ..
-          rm -rf poco-frontend
+          rm -rf reg-repo
 
           echo "sentinel-runner-3 active for ~120 minutes..."
           sleep 7200
