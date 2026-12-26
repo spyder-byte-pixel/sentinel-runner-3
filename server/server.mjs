@@ -465,6 +465,13 @@ const server = http.createServer(async (req, res) => {
           status: found.status || 'PENDING_REVIEW',
           adNetwork: found.adNetwork || 'Adsterra',
           bannerAdUrl: found.bannerAdUrl || found.adScriptUrl || '',
+          banner728x90: found.banner728x90 || '',
+          banner468x60: found.banner468x60 || '',
+          banner320x50: found.banner320x50 || '',
+          banner300x250: found.banner300x250 || '',
+          banner160x600: found.banner160x600 || '',
+          banner160x300: found.banner160x300 || '',
+          smartlinkUrl: found.smartlinkUrl || '',
           nativeAdUrl: found.nativeAdUrl || '',
           socialBarAdUrl: found.socialBarAdUrl || '',
           popunderAdUrl: found.popunderAdUrl || '',
@@ -591,6 +598,13 @@ const server = http.createServer(async (req, res) => {
       const partnerKey = String(body.partnerKey || '').trim().toUpperCase();
       const adNetwork = String(body.adNetwork || 'Adsterra').trim();
       const bannerAdUrl = String(body.bannerAdUrl || body.adScriptUrl || '').trim();
+      const banner728x90 = String(body.banner728x90 || '').trim();
+      const banner468x60 = String(body.banner468x60 || '').trim();
+      const banner320x50 = String(body.banner320x50 || '').trim();
+      const banner300x250 = String(body.banner300x250 || '').trim();
+      const banner160x600 = String(body.banner160x600 || '').trim();
+      const banner160x300 = String(body.banner160x300 || '').trim();
+      const smartlinkUrl = String(body.smartlinkUrl || '').trim();
       const nativeAdUrl = String(body.nativeAdUrl || '').trim();
       const socialBarAdUrl = String(body.socialBarAdUrl || '').trim();
       const popunderAdUrl = String(body.popunderAdUrl || '').trim();
@@ -598,6 +612,7 @@ const server = http.createServer(async (req, res) => {
       if (!subdomain || !partnerKey) {
         return sendJson(res, 400, { error: 'Subdomain and Partner Key are required.' });
       }
+      const primaryBanner = bannerAdUrl || banner728x90 || banner468x60 || banner320x50 || banner300x250 || nativeAdUrl;
       const updated = await withWriteLock(async () => {
         const db = readLocalDb();
         if (TOKEN) {
@@ -611,13 +626,20 @@ const server = http.createServer(async (req, res) => {
         db.collabs[idx] = {
           ...db.collabs[idx],
           adNetwork,
-          adScriptUrl: bannerAdUrl,
+          adScriptUrl: primaryBanner,
           bannerAdUrl,
+          banner728x90,
+          banner468x60,
+          banner320x50,
+          banner300x250,
+          banner160x600,
+          banner160x300,
+          smartlinkUrl,
           nativeAdUrl,
           socialBarAdUrl,
           popunderAdUrl,
           verificationMeta,
-          status: bannerAdUrl ? 'PUBLISHED' : db.collabs[idx].status,
+          status: primaryBanner ? 'PUBLISHED' : db.collabs[idx].status,
           updatedAt: new Date().toISOString(),
         };
         writeLocalDb(db);
@@ -628,7 +650,7 @@ const server = http.createServer(async (req, res) => {
           await githubPutRaw(
             'NexusPrime1112/cludlnkfrsre',
             `subdomains/${subdomain}.json`,
-            JSON.stringify({ subdomain, parentSubdomain: e.parentSubdomain || '', adNetwork, adScriptUrl: bannerAdUrl, bannerAdUrl, nativeAdUrl, socialBarAdUrl, popunderAdUrl, verificationMeta, assignedPartnerCode: e.assignedPartnerCode, status: 'LIVE', updatedAt: e.updatedAt }, null, 2) + '\n',
+            JSON.stringify({ subdomain, parentSubdomain: e.parentSubdomain || '', adNetwork, adScriptUrl: primaryBanner, bannerAdUrl, banner728x90, banner468x60, banner320x50, banner300x250, banner160x600, banner160x300, smartlinkUrl, nativeAdUrl, socialBarAdUrl, popunderAdUrl, verificationMeta, assignedPartnerCode: e.assignedPartnerCode, status: 'LIVE', updatedAt: e.updatedAt }, null, 2) + '\n',
             `feat(subdomain): client update ${subdomain}.sentiniel.online`,
             nexusTok,
           );
