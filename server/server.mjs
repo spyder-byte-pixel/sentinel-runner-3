@@ -435,6 +435,20 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, collab: updated });
     }
 
+    if (url.pathname === '/api/collab/my-domains' && req.method === 'GET') {
+      const email = (url.searchParams.get('email') || '').trim().toLowerCase();
+      if (!email) return sendJson(res, 400, { error: 'Email required' });
+      const db = readLocalDb();
+      if (TOKEN) {
+        const cf = await githubGetFile('data/collabs.json');
+        if (cf?.data?.collabs) db.collabs = cf.data.collabs;
+      }
+      const domains = (db.collabs || []).filter(
+        (c) => (c.email || '').toLowerCase() === email || (c.ownerEmail || '').toLowerCase() === email,
+      );
+      return sendJson(res, 200, { ok: true, domains });
+    }
+
     if (url.pathname === '/api/collab/stats' && req.method === 'GET') {
       const subdomain = (url.searchParams.get('subdomain') || '').trim().toLowerCase();
       const partnerKey = (url.searchParams.get('partnerKey') || '').trim().toUpperCase();
