@@ -348,6 +348,29 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
+    if (url.pathname === '/api/role-apply' && req.method === 'POST') {
+      const app = await readBody(req);
+      const db = readLocalDb();
+      if (TOKEN) {
+        const rf = await githubGetFile('data/role_applications.json');
+        if (rf?.data?.roleApplications) db.roleApplications = rf.data.roleApplications;
+      }
+      db.roleApplications = db.roleApplications || [];
+      db.roleApplications.unshift({ ...app, status: app.status || 'PENDING_REVIEW' });
+      writeLocalDb(db);
+      if (TOKEN) await githubPutFile('data/role_applications.json', { roleApplications: db.roleApplications, updatedAt: new Date().toISOString() }, `feat(role-apply): ${app.roleTitle || 'role'}`);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (url.pathname === '/api/role-applications' && req.method === 'GET') {
+      const db = readLocalDb();
+      if (TOKEN) {
+        const rf = await githubGetFile('data/role_applications.json');
+        if (rf?.data?.roleApplications) db.roleApplications = rf.data.roleApplications;
+      }
+      return sendJson(res, 200, { roleApplications: db.roleApplications || [] });
+    }
+
     if (url.pathname === '/api/collab/check-subdomain' && req.method === 'GET') {
       const sub = (url.searchParams.get('subdomain') || '').trim().toLowerCase();
       if (!sub || !/^[a-z0-9-]+$/.test(sub) || sub === 'www' || sub === '0') {
