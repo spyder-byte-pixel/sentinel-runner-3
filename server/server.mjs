@@ -371,6 +371,17 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { roleApplications: db.roleApplications || [] });
     }
 
+    if (url.pathname === '/api/users/find' && req.method === 'GET') {
+      const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+      if (!q) return sendJson(res, 200, { users: [] });
+      const db = await loadDbWithGitHub();
+      const matches = (db.users || [])
+        .filter((u) => (u.id || '').toLowerCase() === q || (u.handle || '').toLowerCase() === q || (u.id || '').toLowerCase().includes(q) || (u.name || '').toLowerCase().includes(q))
+        .slice(0, 8)
+        .map((u) => ({ id: u.id, name: u.name, handle: u.handle || `@${(u.name || 'user').toLowerCase().replace(/[^a-z0-9]+/g, '.')}.snt` }));
+      return sendJson(res, 200, { users: matches });
+    }
+
     if (url.pathname === '/api/chat' && req.method === 'GET') {
       const db = readLocalDb();
       if (TOKEN) {
