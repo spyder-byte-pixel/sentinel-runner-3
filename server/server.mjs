@@ -371,6 +371,54 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { roleApplications: db.roleApplications || [] });
     }
 
+    if (url.pathname === '/api/chat' && req.method === 'GET') {
+      const db = readLocalDb();
+      if (TOKEN) {
+        const cf = await githubGetFile('data/chat.json');
+        if (cf?.data) {
+          db.chatServers = cf.data.servers || [];
+          db.chatMessages = cf.data.messages || [];
+        }
+      }
+      const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+      const messages = (db.chatMessages || []).filter((m) => (m.createdAtMs || 0) >= cutoff);
+      return sendJson(res, 200, { servers: db.chatServers || [], messages });
+    }
+
+    if (url.pathname === '/api/chat' && req.method === 'POST') {
+      const body = await readBody(req);
+      const out = await withWriteLock(async () => {
+        const db = readLocalDb();
+        if (TOKEN) {
+          const cf = await githubGetFile('data/chat.json');
+          if (cf?.data) {
+            db.chatServers = cf.data.servers || [];
+            db.chatMessages = cf.data.messages || [];
+          }
+        }
+        const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+        db.chatServers = db.chatServers || [];
+        db.chatMessages = (db.chatMessages || []).filter((m) => (m.createdAtMs || 0) >= cutoff);
+        if (body.action === 'create-server' && body.server) {
+          db.chatServers.push(body.server);
+        } else if (body.action === 'add-channel' && body.serverId && body.channel) {
+          db.chatServers = db.chatServers.map((s) =>
+            s.id === body.serverId && !s.channels.includes(body.channel)
+              ? { ...s, channels: [...s.channels, body.channel] }
+              : s,
+          );
+        } else if (body.message) {
+          db.chatMessages.push({ ...body.message, createdAtMs: body.message.createdAtMs || Date.now() });
+        }
+        writeLocalDb(db);
+        if (TOKEN) {
+          await githubPutFile('data/chat.json', { servers: db.chatServers, messages: db.chatMessages, updatedAt: new Date().toISOString() }, 'feat(chat): sync 24h chat & servers');
+        }
+        return { servers: db.chatServers, messages: db.chatMessages };
+      });
+      return sendJson(res, 200, out);
+    }
+
     if (url.pathname === '/api/collab/check-subdomain' && req.method === 'GET') {
       const sub = (url.searchParams.get('subdomain') || '').trim().toLowerCase();
       if (!sub || !/^[a-z0-9-]+$/.test(sub) || sub === 'www' || sub === '0') {
