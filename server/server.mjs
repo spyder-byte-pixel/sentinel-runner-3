@@ -380,8 +380,13 @@ const server = http.createServer(async (req, res) => {
           db.chatMessages = cf.data.messages || [];
         }
       }
-      const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-      const messages = (db.chatMessages || []).filter((m) => (m.createdAtMs || 0) >= cutoff);
+      const now = Date.now();
+      const cutoff24h = now - 24 * 60 * 60 * 1000;
+      const cutoff30d = now - 30 * 24 * 60 * 60 * 1000;
+      const messages = (db.chatMessages || []).filter((m) => {
+        const isCommunity = String(m.serverId || '').startsWith('comm-');
+        return (m.createdAtMs || 0) >= (isCommunity ? cutoff30d : cutoff24h);
+      });
       return sendJson(res, 200, { servers: db.chatServers || [], messages });
     }
 
@@ -396,23 +401,46 @@ const server = http.createServer(async (req, res) => {
             db.chatMessages = cf.data.messages || [];
           }
         }
-        const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+        const now = Date.now();
+        const cutoff24h = now - 24 * 60 * 60 * 1000;
+        const cutoff30d = now - 30 * 24 * 60 * 60 * 1000;
         db.chatServers = db.chatServers || [];
-        db.chatMessages = (db.chatMessages || []).filter((m) => (m.createdAtMs || 0) >= cutoff);
+        db.chatMessages = (db.chatMessages || []).filter((m) => {
+          const isCommunity = String(m.serverId || '').startsWith('comm-');
+          return (m.createdAtMs || 0) >= (isCommunity ? cutoff30d : cutoff24h);
+        });
         if (body.action === 'create-server' && body.server) {
-          db.chatServers.push(body.server);
-        } else if (body.action === 'add-channel' && body.serverId && body.channel) {
+          if (!db.chatServers.some((s) => s.id === body.server.id)) {
+            db.chatServers.push(body.server);
+          }
+        } else if (body.action === 'add-channel' && body.serverId && body.channel && body.serverId !== 'srv-sentinel') {
           db.chatServers = db.chatServers.map((s) =>
             s.id === body.serverId && !s.channels.includes(body.channel)
               ? { ...s, channels: [...s.channels, body.channel] }
               : s,
           );
+        } else if (body.action === 'remove-channel' && body.serverId && body.channel && body.serverId !== 'srv-sentinel') {
+          db.chatServers = db.chatServers.map((s) =>
+            s.id === body.serverId
+              ? { ...s, channels: s.channels.filter((c) => c !== body.channel) }
+              : s,
+          );
+        } else if (body.action === 'mute-member' && body.serverId && body.channel && body.handle) {
+          const untilMs = body.untilMs || Date.now() + 24 * 60 * 60 * 1000;
+          db.chatServers = db.chatServers.map((s) => {
+            if (s.id !== body.serverId) return s;
+            const prevMuted = s.mutedUsers || {};
+            const chMuted = prevMuted[body.channel] || {};
+            return { ...s, mutedUsers: { ...prevMuted, [body.channel]: { ...chMuted, [body.handle]: untilMs } } };
+          });
+        } else if (body.action === 'clear-global') {
+          db.chatMessages = db.chatMessages.filter((m) => m.serverId !== 'srv-sentinel');
         } else if (body.message) {
           db.chatMessages.push({ ...body.message, createdAtMs: body.message.createdAtMs || Date.now() });
         }
         writeLocalDb(db);
         if (TOKEN) {
-          await githubPutFile('data/chat.json', { servers: db.chatServers, messages: db.chatMessages, updatedAt: new Date().toISOString() }, 'feat(chat): sync 24h chat & servers');
+          await githubPutFile('data/chat.json', { servers: db.chatServers, messages: db.chatMessages, updatedAt: new Date().toISOString() }, 'feat(chat): sync community (30d) & global chats');
         }
         return { servers: db.chatServers, messages: db.chatMessages };
       });
