@@ -7,12 +7,12 @@ on:
 
 concurrency:
   group: sentinel-runner-3
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   run-backend:
     runs-on: ubuntu-latest
-    timeout-minutes: 135
+    timeout-minutes: 220
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -60,7 +60,7 @@ jobs:
             let cur = {};
             try { cur = JSON.parse(fs.readFileSync('endpoints.json', 'utf8')); } catch {}
             const rawMap = (cur.endpoints && typeof cur.endpoints === 'object' && !Array.isArray(cur.endpoints)) ? cur.endpoints : {};
-            const cutoff = Date.now() - 150 * 60 * 1000;
+            const cutoff = Date.now() - 210 * 60 * 1000;
             const endpoints = {};
             for (const [k, v] of Object.entries(rawMap)) {
               const ts = v && v.updatedAt ? Date.parse(v.updatedAt) : 0;
@@ -81,6 +81,6 @@ jobs:
           cd ..
           rm -rf reg-repo
 
-          echo "sentinel-runner-3 active for ~120 minutes..."
-          sleep 7200
+          echo "sentinel-runner-3 active for ~200 minutes..."
+          sleep 12000
           kill $TUNNEL_PID $SERVER_PID || true
